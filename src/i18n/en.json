@@ -67,6 +67,20 @@
     "send": "Send",
     "foldRepeat": "Fold repeats below"
   },
+  "ctx": {
+    "copySelected": "Copy Selection",
+    "copySelectedHex": "Copy Selection as Hex",
+    "copyLine": "Copy Line",
+    "copyLineHex": "Copy Line as Hex",
+    "copyAll": "Copy All",
+    "selectAll": "Select All",
+    "expandFold": "Expand Fold",
+    "filterByThis": "Filter by This",
+    "autoScroll": "Auto Scroll",
+    "paste": "Paste",
+    "clearTerminal": "Clear Terminal",
+    "resetTerminal": "Reset Terminal"
+  },
   "filter": {
     "placeholder": "Filter...",
     "caseSensitive": "Case sensitive",

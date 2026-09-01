@@ -1,12 +1,13 @@
 // bottom panel logic
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { open, save } from '@tauri-apps/plugin-dialog';
-import { readTextFile, writeTextFile, readFile } from '@tauri-apps/plugin-fs';
+import { open } from '@tauri-apps/plugin-dialog';
+import { readTextFile, readFile } from '@tauri-apps/plugin-fs';
 import { getSettings, patchSettings, parseHexString, bytesToHex } from './utils.js';
 import { setButtonIcon, Upload, Square, Flame } from './icons.js';
 import { t } from './i18n.js';
 import { PortState, PortEvent, portFSM } from './serial-state.js';
+import { saveReceiveToFile } from './receive.js';
 
 let portOpen = false;
 let fileSending = false;
@@ -367,30 +368,9 @@ export async function initBottom() {
     }
   });
 
-  fileSaveBtn.addEventListener('click', async () => {
-    try {
-      const now = new Date();
-      const yy = String(now.getFullYear()).slice(2);
-      const mm = String(now.getMonth() + 1).padStart(2, '0');
-      const dd = String(now.getDate()).padStart(2, '0');
-      const hh = String(now.getHours()).padStart(2, '0');
-      const min = String(now.getMinutes()).padStart(2, '0');
-      const ss = String(now.getSeconds()).padStart(2, '0');
-      const defaultName = `${yy}${mm}${dd}-${hh}${min}${ss}`;
-      const path = await save({
-        defaultPath: defaultName + '.txt',
-        filters: [{ name: 'Text Files', extensions: ['txt', 'log'] }, { name: 'All Files', extensions: ['*'] }]
-      });
-      if (path) {
-        let finalPath = path;
-        if (!/\.\w+$/.test(path)) {
-          finalPath = path + '.txt';
-        }
-        await writeTextFile(finalPath, document.getElementById('receive-content')?.textContent || '');
-      }
-    } catch (e) {
-      console.error('File save error:', e);
-    }
+  // 保存逻辑与接收区右键菜单共用一份实现（receive.js）。
+  fileSaveBtn.addEventListener('click', () => {
+    saveReceiveToFile();
   });
 
   clearBtn.addEventListener('click', () => {

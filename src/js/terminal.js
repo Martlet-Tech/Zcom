@@ -3,12 +3,60 @@ import { FitAddon } from '@xterm/addon-fit';
 import { invoke } from '@tauri-apps/api/core';
 import '@xterm/xterm/css/xterm.css';
 import { TerminalZoom, getZoomLevel } from './zoom.js';
+import { t } from './i18n.js';
+import { showContextMenu } from './context-menu.js';
 
 let term = null;
 let fitAddon = null;
 let termZoom = null;
 let baseFontSize = 14;
 let echoEnabled = true;
+
+/// xterm v6 没有 copySelection()，复制只能自己走剪贴板。
+function copyToClipboard(text) {
+  if (text) navigator.clipboard.writeText(text).catch(() => {});
+}
+
+/// 终端右键菜单。xterm 本身不提供右键菜单，这里补上最基本的复制/粘贴。
+/// 粘贴走 term.paste()，等价于把剪贴板内容当作键盘输入发给对端。
+function showTerminalContextMenu(e) {
+  if (!term) return;
+  const hasSel = term.hasSelection();
+  const items = [
+    {
+      label: t('ctx.copySelected'),
+      shortcut: 'Ctrl+Shift+C',
+      disabled: !hasSel,
+      action: () => copyToClipboard(term.getSelection()),
+    },
+    {
+      label: t('ctx.paste'),
+      shortcut: 'Ctrl+Shift+V',
+      action: async () => {
+        try {
+          const text = await navigator.clipboard.readText();
+          if (text) term.paste(text);
+        } catch (err) {
+          console.error('Terminal paste error:', err);
+        }
+      },
+    },
+    { label: t('ctx.selectAll'), action: () => term.selectAll() },
+    { type: 'separator' },
+    {
+      label: t('ctx.copyAll'),
+      action: () => {
+        term.selectAll();
+        const all = term.getSelection();
+        term.clearSelection();
+        copyToClipboard(all);
+      },
+    },
+    { label: t('ctx.clearTerminal'), action: () => clearTerminal() },
+    { label: t('ctx.resetTerminal'), danger: true, action: () => term.reset() },
+  ];
+  showContextMenu({ x: e.clientX, y: e.clientY, items });
+}
 
 /// Creates the terminal once. It stays alive forever; visibility is controlled
 /// separately via setTerminalVisible (terminal = primary data path, debug view
@@ -38,6 +86,16 @@ export function createTerminal(settings) {
   const container = document.getElementById('terminal-container');
   term.open(container);
   termZoom = new TerminalZoom(container, term, baseFontSize);
+
+  // 全局 keybindings 只在 document 冒泡阶段 preventDefault（不 stopPropagation），
+  // 所以这里照常收到事件，正好借它挡掉浏览器原生菜单。
+  // element 在 v6 里是可选属性，判空后再绑。
+  if (term.element) {
+    term.element.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      showTerminalContextMenu(e);
+    });
+  }
 
   echoEnabled = settings.echoEnabled !== false;
 

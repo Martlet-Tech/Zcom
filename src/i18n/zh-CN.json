@@ -67,6 +67,20 @@
     "send": "发送",
     "foldRepeat": "折叠以下重复项"
   },
+  "ctx": {
+    "copySelected": "复制选中",
+    "copySelectedHex": "复制选中为 Hex",
+    "copyLine": "复制本行",
+    "copyLineHex": "复制本行为 Hex",
+    "copyAll": "复制全部",
+    "selectAll": "全选",
+    "expandFold": "展开折叠",
+    "filterByThis": "以此内容过滤",
+    "autoScroll": "自动滚动",
+    "paste": "粘贴",
+    "clearTerminal": "清空终端",
+    "resetTerminal": "重置终端"
+  },
   "filter": {
     "placeholder": "过滤...",
     "caseSensitive": "大小写敏感",

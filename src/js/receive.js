@@ -1,10 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { save } from '@tauri-apps/plugin-dialog';
+import { writeTextFile } from '@tauri-apps/plugin-fs';
 import { timestamp, bytesToHex, getSettings, decodeDisplay } from './utils.js';
 import { termWrite, clearTerminal } from './terminal.js';
 import { t } from './i18n.js';
 import { ReceiveZoom } from './zoom.js';
 import { FrameLayout } from './frame-layout.js';
+import { showContextMenu } from './context-menu.js';
 
 export let isTerminalMode = false;
 export function setTerminalMode(v) { isTerminalMode = v; }
@@ -40,8 +43,6 @@ let prevFrameRaw = '';
 let openFrame = null;
 let frameText = '';
 let framePure = '';   // pure decoded text of the current frame (MCP buffer)
-
-let contextMenu = null;
 
 let mcpBuffer = [];
 let mcpFlushTimer = null;
@@ -104,7 +105,7 @@ function buildFrameEl(marker, text) {
   line.appendChild(document.createTextNode(text));
   line.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    showLineContextMenu(e, line);
+    showReceiveMenu(e, line, false);
   });
   return line;
 }
@@ -130,7 +131,7 @@ function createFoldBadge(marker, text, count) {
   badge.addEventListener('click', () => expandFold(badge));
   badge.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    showContextMenu(e, badge);
+    showReceiveMenu(e, badge, true);
   });
   return badge;
 }
@@ -160,41 +161,144 @@ function expandFold(badge) {
   }
 }
 
-function dismissContextMenu() {
-  if (contextMenu) contextMenu.classList.remove('visible');
+// ===== 右键菜单 =====
+
+function copyText(text) {
+  if (!text) return;
+  navigator.clipboard.writeText(text).catch(() => {});
 }
 
-function showContextMenu(e, badge) {
-  if (!contextMenu) {
-    contextMenu = document.createElement('div');
-    contextMenu.className = 'context-menu';
-    document.body.appendChild(contextMenu);
-    document.addEventListener('click', (ev) => {
-      if (contextMenu && !contextMenu.contains(ev.target)) {
-        dismissContextMenu();
-      }
-    });
+/// 文本按 UTF-8 编码转成 Hex 串（与发送区 hex 语义一致：大写、空格分隔）。
+function textToHex(text) {
+  return bytesToHex(Array.from(new TextEncoder().encode(text)));
+}
+
+/// 接收区当前可见内容（尊重过滤），每行一条。
+function getReceiveText() {
+  if (!receiveContent) return '';
+  const lines = [];
+  for (const child of receiveContent.children) {
+    if (child.style.display === 'none') continue;
+    lines.push(child.textContent);
   }
-  contextMenu.innerHTML = '';
-  const copyItem = document.createElement('div');
-  copyItem.className = 'context-item';
-  copyItem.textContent = t('common.copy');
-  copyItem.addEventListener('click', () => {
-    navigator.clipboard.writeText(badge.dataset.raw || badge.querySelector('.fold-text').textContent);
-    dismissContextMenu();
-  });
-  contextMenu.appendChild(copyItem);
-  const foldItem = document.createElement('div');
-  foldItem.className = 'context-item';
-  foldItem.textContent = t('receive.foldRepeat');
-  foldItem.addEventListener('click', () => {
-    foldConsecutiveBelow(badge);
-    dismissContextMenu();
-  });
-  contextMenu.appendChild(foldItem);
-  contextMenu.style.left = e.clientX + 'px';
-  contextMenu.style.top = e.clientY + 'px';
-  contextMenu.classList.add('visible');
+  return lines.join('\n');
+}
+
+function selectAllReceive() {
+  if (!receiveContent) return;
+  const range = document.createRange();
+  range.selectNodeContents(receiveContent);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+/// 复用状态栏复选框自身的 change 流程（持久化 + 广播），菜单不做第二套实现。
+function toggleStatusBarCheck(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.checked = !el.checked;
+  el.dispatchEvent(new Event('change'));
+}
+
+/// 下方是否还有相同的帧可以折叠——没有就把菜单项置灰，避免点了没反应。
+function hasRepeatBelow(element) {
+  const raw = stripTimestamp(element.textContent);
+  const next = element.nextElementSibling;
+  return !!next && stripTimestamp(next.textContent) === raw;
+}
+
+function filterByText(text) {
+  if (!filterInput) return;
+  filterInput.value = stripTimestamp(text).trim();
+  filterText = filterInput.value;
+  applyFilter();
+}
+
+function buildReceiveMenu(target, isBadge) {
+  const sel = window.getSelection();
+  const selText = sel && !sel.isCollapsed ? sel.toString() : '';
+  const hasSel = selText.trim().length > 0;
+  const lineText = isBadge
+    ? (target.querySelector('.fold-text')?.textContent || target.textContent)
+    : target.textContent;
+  // 复制一律"所见即所得"：选中就是选中的，没选中就是整行（含时间戳前缀）。
+  const copySource = hasSel ? selText : lineText;
+  const copyLabel = hasSel ? t('ctx.copySelected') : t('ctx.copyLine');
+
+  const items = [
+    { label: copyLabel, shortcut: hasSel ? 'Ctrl+C' : '', action: () => copyText(copySource) },
+    { label: hasSel ? t('ctx.copySelectedHex') : t('ctx.copyLineHex'), action: () => copyText(textToHex(copySource)) },
+    { label: t('ctx.copyAll'), action: () => copyText(getReceiveText()) },
+    { type: 'separator' },
+    { label: t('ctx.selectAll'), shortcut: 'Ctrl+A', action: selectAllReceive },
+  ];
+
+  if (isBadge) {
+    items.push({ label: t('ctx.expandFold'), action: () => expandFold(target) });
+    items.push({ label: t('receive.foldRepeat'), action: () => foldConsecutiveBelow(target), disabled: !hasRepeatBelow(target) });
+  } else {
+    items.push({ label: t('receive.foldRepeat'), action: () => foldFromElement(target), disabled: !hasRepeatBelow(target) });
+  }
+
+  items.push({ type: 'separator' });
+  items.push({ label: t('ctx.filterByThis'), action: () => filterByText(lineText) });
+  items.push({ label: t('filter.clear'), action: clearFilter, disabled: !filterText });
+
+  items.push({ type: 'separator' });
+  items.push({ label: t('statusbar.hexDisplay'), checked: hexDisplay, action: () => toggleStatusBarCheck('chk-hex-display') });
+  items.push({ label: t('statusbar.timestamp'), checked: showTimestamp, action: () => toggleStatusBarCheck('chk-timestamp') });
+  items.push({ label: t('ctx.autoScroll'), checked: autoScroll, action: () => setAutoScroll(!autoScroll) });
+
+  items.push({ type: 'separator' });
+  items.push({ label: t('file.save'), action: saveReceiveToFile });
+  items.push({ label: t('receive.clear'), danger: true, action: () => document.dispatchEvent(new CustomEvent('clear-receive')) });
+
+  return items;
+}
+
+/// 行与折叠徽标共用一套菜单；空白处右键时 target 为 null，只出全局项。
+function showReceiveMenu(e, target, isBadge = false) {
+  const items = target
+    ? buildReceiveMenu(target, isBadge)
+    : [
+        { label: t('ctx.copyAll'), action: () => copyText(getReceiveText()) },
+        { type: 'separator' },
+        { label: t('ctx.selectAll'), shortcut: 'Ctrl+A', action: selectAllReceive },
+        { type: 'separator' },
+        { label: t('statusbar.hexDisplay'), checked: hexDisplay, action: () => toggleStatusBarCheck('chk-hex-display') },
+        { label: t('statusbar.timestamp'), checked: showTimestamp, action: () => toggleStatusBarCheck('chk-timestamp') },
+        { label: t('ctx.autoScroll'), checked: autoScroll, action: () => setAutoScroll(!autoScroll) },
+        { type: 'separator' },
+        { label: t('file.save'), action: saveReceiveToFile },
+        { label: t('receive.clear'), danger: true, action: () => document.dispatchEvent(new CustomEvent('clear-receive')) },
+      ];
+  showContextMenu({ x: e.clientX, y: e.clientY, items });
+}
+
+/// 保存接收区当前可见内容到文件（与"复制全部"同一份文本）。
+export async function saveReceiveToFile() {
+  const text = getReceiveText();
+  if (!text) return;
+  try {
+    const now = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    const yy = String(now.getFullYear()).slice(2);
+    const stamp = `${yy}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
+    const path = await save({
+      defaultPath: stamp + '.txt',
+      filters: [{ name: 'Text Files', extensions: ['txt', 'log'] }, { name: 'All Files', extensions: ['*'] }],
+    });
+    if (!path) return;
+    await writeTextFile(/\.\w+$/.test(path) ? path : path + '.txt', text);
+  } catch (e) {
+    console.error('Save receive error:', e);
+  }
+}
+
+export function setAutoScroll(v) {
+  autoScroll = v;
+  if (v && receiveArea) receiveArea.scrollTop = receiveArea.scrollHeight;
 }
 
 function foldConsecutiveBelow(badge) {
@@ -246,45 +350,6 @@ function foldFromElement(element) {
     foldCount = siblings.length - 1;
     foldBadge = badge;
   }
-}
-
-function showLineContextMenu(e, line) {
-  if (!contextMenu) {
-    contextMenu = document.createElement('div');
-    contextMenu.className = 'context-menu';
-    document.body.appendChild(contextMenu);
-    document.addEventListener('click', (ev) => {
-      if (contextMenu && !contextMenu.contains(ev.target)) {
-        dismissContextMenu();
-      }
-    });
-  }
-  contextMenu.innerHTML = '';
-  const copyItem = document.createElement('div');
-  copyItem.className = 'context-item';
-  copyItem.textContent = t('common.copy');
-  copyItem.addEventListener('click', () => {
-    const sel = window.getSelection();
-    const selText = sel ? sel.toString().trim() : '';
-    if (selText.length > 0) {
-      navigator.clipboard.writeText(selText);
-    } else {
-      navigator.clipboard.writeText(line.textContent);
-    }
-    dismissContextMenu();
-  });
-  contextMenu.appendChild(copyItem);
-  const foldItem = document.createElement('div');
-  foldItem.className = 'context-item';
-  foldItem.textContent = t('receive.foldRepeat');
-  foldItem.addEventListener('click', () => {
-    foldFromElement(line);
-    dismissContextMenu();
-  });
-  contextMenu.appendChild(foldItem);
-  contextMenu.style.left = e.clientX + 'px';
-  contextMenu.style.top = e.clientY + 'px';
-  contextMenu.classList.add('visible');
 }
 
 function initFilter() {
@@ -341,11 +406,7 @@ function initFilter() {
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       e.preventDefault();
-      const range = document.createRange();
-      range.selectNodeContents(receiveContent);
-      const sel = window.getSelection();
-      sel.removeAllRanges();
-      sel.addRange(range);
+      selectAllReceive();
     }
   });
 }
@@ -533,6 +594,13 @@ export async function initReceive() {
     } else if (atBottom && !autoScroll) {
       autoScroll = true;
     }
+  });
+
+  // 空白处右键（没落在任何行上）：行的 contextmenu 会冒泡到这里，跳过即可。
+  receiveArea.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('.receive-line')) return;
+    e.preventDefault();
+    showReceiveMenu(e, null);
   });
 
   listen('serial-data', async (event) => {
