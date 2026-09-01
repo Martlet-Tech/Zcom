@@ -36,3 +36,8 @@ env_logger = "0.11"
 encoding_rs = "0.8"
 tauri-plugin-window-state = "2"
 russh = "0.62.5"
+
+# 串口 FriendlyName 读取（设备管理器同源信息）：SetupAPI 仅枚举当前存在
+# 的设备（端口号被历史设备复用时不会串名）。
+[target.'cfg(windows)'.dependencies]
+winapi = { version = "0.3", features = ["setupapi", "handleapi"] }

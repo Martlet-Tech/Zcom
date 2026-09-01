@@ -60,6 +60,115 @@ pub(crate) fn parse_hex_string(s: &str) -> Result<Vec<u8>, String> {
     bytes.map_err(|e| format!("Invalid hex: {}", e))
 }
 
+/// Parses a device-manager style friendly name ending in "(COMx)".
+/// Returns `(normalized_port_name, name_without_com_suffix)`, e.g.
+/// "USB-Enhanced-SERIAL CH343 (COM14)" -> ("COM14", "USB-Enhanced-SERIAL CH343").
+/// Port name key is normalized to uppercase "COM<digits>" so registry casing
+/// never mismatches with the names serial2 enumerates.
+fn parse_friendly_name(friendly: &str) -> Option<(String, String)> {
+    let s = friendly.trim();
+    let open = s.rfind('(')?;
+    let inner = s[open + 1..].strip_suffix(')')?;
+    let port = inner.trim();
+    if port.len() < 4 {
+        return None;
+    }
+    let (prefix, digits) = port.split_at(3);
+    if !prefix.eq_ignore_ascii_case("com") || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let clean = s[..open].trim_end();
+    Some((format!("COM{}", digits), clean.to_string()))
+}
+
+/// Builds a `COMx -> FriendlyName` map via the Windows Setup API
+/// (`SetupDiGetClassDevs` on GUID_DEVCLASS_PORTS, `DIGCF_PRESENT`), the same
+/// source the device manager (and SSCOM) display. Only currently-present
+/// devices are enumerated — a port number reused by different devices over
+/// time never picks up a stale name (unlike a raw registry walk over
+/// `HKLM\SYSTEM\CurrentControlSet\Enum`, where disconnected devices linger).
+/// Covers USB serial chips (CH343/CH340K/CP210x/FTDI...) that the legacy
+/// `Win32_SerialPort` WMI class misses. No external process; any failure
+/// yields a (possibly empty) map, never an error.
+#[cfg(windows)]
+pub(crate) fn get_friendly_name_map() -> std::collections::HashMap<String, String> {
+    use std::collections::HashMap;
+    use winapi::shared::guiddef::GUID;
+    use winapi::um::handleapi::INVALID_HANDLE_VALUE;
+    use winapi::um::setupapi::{
+        SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
+        SetupDiGetDeviceRegistryPropertyW, DIGCF_PRESENT, SPDRP_DEVICEDESC, SPDRP_FRIENDLYNAME,
+        SP_DEVINFO_DATA,
+    };
+
+    // GUID_DEVCLASS_PORTS {4d36e978-e325-11ce-bfc1-08002be10318}
+    const GUID_DEVCLASS_PORTS: GUID = GUID {
+        Data1: 0x4d36e978,
+        Data2: 0xe325,
+        Data3: 0x11ce,
+        Data4: [0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18],
+    };
+
+    let mut map = HashMap::new();
+    unsafe {
+        let h = SetupDiGetClassDevsW(
+            &GUID_DEVCLASS_PORTS,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            DIGCF_PRESENT,
+        );
+        if h.is_null() || h == INVALID_HANDLE_VALUE {
+            return map;
+        }
+
+        let mut index: u32 = 0;
+        loop {
+            let mut info: SP_DEVINFO_DATA = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<SP_DEVINFO_DATA>() as u32;
+            if SetupDiEnumDeviceInfo(h, index, &mut info) == 0 {
+                break;
+            }
+            index += 1;
+
+            // FriendlyName is what the device manager shows; some drivers only
+            // provide DeviceDesc (usually without a COM suffix — then parsing
+            // fails and the port falls back to the wmic/port-name chain).
+            for prop in [SPDRP_FRIENDLYNAME, SPDRP_DEVICEDESC] {
+                let mut buf = [0u16; 256];
+                // winapi declares the buffer as *mut u8; sizes are in bytes.
+                // The return value is a BOOL, the actual byte count comes back
+                // through the RequiredSize out-param (includes the UTF-16 NUL).
+                let mut required: u32 = 0;
+                let ok = SetupDiGetDeviceRegistryPropertyW(
+                    h,
+                    &mut info,
+                    prop,
+                    std::ptr::null_mut(),
+                    buf.as_mut_ptr() as *mut u8,
+                    (buf.len() * 2) as u32,
+                    &mut required,
+                );
+                if ok == 0 {
+                    continue;
+                }
+                let end = ((required as usize) / 2).saturating_sub(1).min(buf.len());
+                let text = String::from_utf16_lossy(&buf[..end]);
+                if let Some((port, _)) = parse_friendly_name(text.trim()) {
+                    map.entry(port).or_insert_with(|| text.trim().to_string());
+                    break;
+                }
+            }
+        }
+        SetupDiDestroyDeviceInfoList(h);
+    }
+    map
+}
+
+#[cfg(not(windows))]
+pub(crate) fn get_friendly_name_map() -> std::collections::HashMap<String, String> {
+    std::collections::HashMap::new()
+}
+
 pub(crate) fn get_port_description(name: &str) -> Option<String> {
     let mut cmd = std::process::Command::new("wmic");
     #[cfg(windows)]
@@ -131,5 +240,39 @@ mod tests {
     fn parse_hex_rejects_odd_length() {
         assert!(parse_hex_string("0A1").is_err());
         assert!(parse_hex_string("zz").is_err());
+    }
+
+    #[test]
+    fn parse_friendly_name_extracts_port_and_clean_name() {
+        let (port, clean) = parse_friendly_name("USB-Enhanced-SERIAL CH343 (COM14)").unwrap();
+        assert_eq!(port, "COM14");
+        assert_eq!(clean, "USB-Enhanced-SERIAL CH343");
+
+        let (port, clean) = parse_friendly_name("USB-SERIAL CH340K (COM15)").unwrap();
+        assert_eq!(port, "COM15");
+        assert_eq!(clean, "USB-SERIAL CH340K");
+
+        let (port, clean) = parse_friendly_name("Communications Port (COM1)").unwrap();
+        assert_eq!(port, "COM1");
+        assert_eq!(clean, "Communications Port");
+
+        let (port, _) = parse_friendly_name("  USB 串口 (com3) ").unwrap();
+        assert_eq!(port, "COM3");
+    }
+
+    #[test]
+    fn parse_friendly_name_rejects_non_port_names() {
+        // 无 (COMx) 后缀
+        assert!(parse_friendly_name("COM10").is_none());
+        // COM 后无数字
+        assert!(parse_friendly_name("Foo (COM)").is_none());
+        // COM 后非数字
+        assert!(parse_friendly_name("Foo (COMx)").is_none());
+        // (COMx) 不在结尾
+        assert!(parse_friendly_name("Foo (COM3) extra").is_none());
+        // 括号内容非端口
+        assert!(parse_friendly_name("Foo (bar)").is_none());
+        // 多位端口号仍有效
+        assert_eq!(parse_friendly_name("X (COM256)").unwrap().0, "COM256");
     }
 }

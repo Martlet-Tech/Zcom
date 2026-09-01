@@ -200,10 +200,17 @@ export function initMenu() {
       }
 
       ports.forEach(p => {
-        const label = p.description ? `${p.name} - ${p.description}` : p.name;
+        // FriendlyName 自带 "(COMx)"，与端口名重复；label 里去掉，完整名放 title。
+        let desc = p.description || '';
+        const suffix = `(${p.name})`;
+        if (desc.endsWith(suffix)) {
+          desc = desc.slice(0, desc.length - suffix.length).trimEnd();
+        }
+        const label = desc ? `${p.name} - ${desc}` : p.name;
         const opt = document.createElement('div');
         opt.className = 'cs-option';
         opt.textContent = label;
+        opt.title = p.description || p.name;
         opt.dataset.value = p.name;
         if (p.name === saved.currentPort || p.name === currentPort) {
           opt.classList.add('selected');

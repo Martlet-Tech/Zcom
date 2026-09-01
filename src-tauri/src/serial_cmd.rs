@@ -25,11 +25,18 @@ enum ReadLoopEnd {
 #[tauri::command]
 pub async fn list_ports() -> Result<Vec<PortInfo>, String> {
     let ports = serial2::SerialPort::available_ports().map_err(|e| e.to_string())?;
+    // 一次注册表遍历拿全部 FriendlyName（设备管理器同源），替代逐端口 wmic。
+    let friendly_names = encoding_utils::get_friendly_name_map();
     let infos: Vec<PortInfo> = ports
         .into_iter()
         .map(|path| {
             let name = port_name_from_path(&path);
-            let desc = encoding_utils::get_port_description(&name).unwrap_or_else(|| name.clone());
+            let desc = friendly_names
+                .get(&name)
+                .cloned()
+                // 注册表未命中（如虚拟串口）时回退 wmic，再兜底端口名。
+                .or_else(|| encoding_utils::get_port_description(&name))
+                .unwrap_or_else(|| name.clone());
             PortInfo {
                 name,
                 description: desc,
