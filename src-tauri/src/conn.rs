@@ -17,6 +17,80 @@ pub fn validate_mode(mode: u8) -> bool {
 
 const IO_STATS_INTERVAL: Duration = Duration::from_millis(250);
 
+/// 读取间隔静默判定：空闲超过该时长即把已累积的数据作为一帧推出。
+/// 串口 / TCP / UDP / SSH 四条兄弟管线共用同一阈值。
+pub const GAP_TIMEOUT: Duration = Duration::from_millis(5);
+
+/// 读取泵的退出原因（兄弟管线共用，见 [`pump_read_loop`]）。
+#[derive(Clone, Copy, PartialEq)]
+pub enum ReadLoopEnd {
+    /// 外部请求停止（关闭端口 / 代次过期）。
+    Stopped,
+    /// 读错误或对端关闭，连接已不可用。
+    DeviceLost,
+}
+
+/// 统一的接收读取泵：所有兄弟连接（串口 / TCP）共用同一套成帧逻辑——
+/// 累积到 4096 字节立即成帧，或空闲超过 [`GAP_TIMEOUT`] 后把残留作为一帧推出。
+///
+/// 停止/让位判定与 EOF 行为各不相同，通过参数注入：
+/// - `label`: 日志上下文（"Serial" / "TCP" …）
+/// - `should_stop`: 请求停止或代次过期
+/// - `is_parked`: 工具占用管线时让位（烧录 / 监控期间不读）
+/// - `on_eof`: 读到 EOF 时的处理；串口无 EOF 语义传 `None`
+pub fn pump_read_loop<R: Read>(
+    reader: R,
+    meter: Arc<Meter>,
+    app: &tauri::AppHandle,
+    label: &str,
+    should_stop: impl Fn() -> bool,
+    is_parked: impl Fn() -> bool,
+    on_eof: Option<Box<dyn Fn() -> ReadLoopEnd>>,
+) -> ReadLoopEnd {
+    let mut reader = MeteredReader::new(reader, meter);
+    let mut buf = [0u8; 4096];
+    let mut acc: Vec<u8> = Vec::new();
+    let mut last_time = Instant::now();
+
+    loop {
+        if should_stop() {
+            if !acc.is_empty() {
+                crate::emitter::emit_serial_data(app, acc.clone(), true);
+            }
+            return ReadLoopEnd::Stopped;
+        }
+        if is_parked() {
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        match reader.read(&mut buf) {
+            Ok(0) => {
+                if let Some(end) = on_eof {
+                    return end();
+                }
+            }
+            Ok(n) if n > 0 => {
+                acc.extend_from_slice(&buf[..n]);
+                last_time = Instant::now();
+                if acc.len() >= 4096 {
+                    crate::emitter::emit_serial_data(app, std::mem::take(&mut acc), false);
+                }
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                if !acc.is_empty() && last_time.elapsed() >= GAP_TIMEOUT {
+                    crate::emitter::emit_serial_data(app, std::mem::take(&mut acc), true);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => {
+                log::warn!("{} read error: {}", label, e);
+                return ReadLoopEnd::DeviceLost;
+            }
+            _ => {}
+        }
+    }
+}
+
 /// 收发字节计数：连接管线上的非侵入装饰（计数 + 节流 io-stats 事件内聚）。
 /// 兄弟连接（串口/TCP/UDP/未来 SSH）共享同一实例；`info()` 与前端状态栏
 /// 均从它取值，清空按钮经 `reset_and_emit` 联动归零。

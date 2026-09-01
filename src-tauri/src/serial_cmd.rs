@@ -1,12 +1,11 @@
 use crate::checksum;
 use crate::checksum::ChecksumAlgo;
-use crate::conn::{Conn, ConnHandle, ConnParams};
+use crate::conn::{pump_read_loop, Conn, ConnHandle, ConnParams, ReadLoopEnd};
 use crate::encoding_utils;
 use crate::state::{ConnState, SerialState, MODE_SERIAL};
 use serial2::{CharSize, FlowControl, Parity, StopBits};
-use std::io::Read;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use serde::Serialize;
 use tauri::Emitter;
 
@@ -14,12 +13,6 @@ use tauri::Emitter;
 pub struct PortInfo {
     pub name: String,
     pub description: String,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum ReadLoopEnd {
-    Stopped,
-    DeviceLost,
 }
 
 #[tauri::command]
@@ -210,10 +203,6 @@ fn register_port(
     state.meter.reset();
 }
 
-fn set_conn_state(state: &SerialState, s: ConnState) {
-    *state.conn.state.lock().unwrap_or_else(|e| e.into_inner()) = s;
-}
-
 fn run_port_manager(
     state: SerialState,
     app: tauri::AppHandle,
@@ -243,7 +232,7 @@ fn run_port_manager(
                         Some(r) => r,
                         None => {
                             emit_closed_if_needed(&app);
-                            set_conn_state(&state, ConnState::Closed);
+                            state.conn.set(ConnState::Closed);
                             return;
                         }
                     }
@@ -251,12 +240,23 @@ fn run_port_manager(
                 let mut reader = reader;
                 reader.set_read_timeout(Duration::from_millis(1)).ok();
 
-                match read_loop(reader, &state, &app, gen) {
+                match pump_read_loop(
+                    reader,
+                    state.meter.clone(),
+                    &app,
+                    "Serial",
+                    || {
+                        state.stop_reading.load(Ordering::SeqCst)
+                            || state.generation.load(Ordering::SeqCst) != gen
+                    },
+                    || state.net.tool.is_busy(),
+                    None,
+                ) {
                     ReadLoopEnd::Stopped => {
                         if !stale() {
                             emit_closed_if_needed(&app);
                         }
-                        set_conn_state(&state, ConnState::Closed);
+                        state.conn.set(ConnState::Closed);
                         return;
                     }
                     ReadLoopEnd::DeviceLost => {
@@ -270,14 +270,14 @@ fn run_port_manager(
                             || !state.auto_reconnect.load(Ordering::SeqCst)
                         {
                             emit_closed_if_needed(&app);
-                            set_conn_state(&state, ConnState::Closed);
+                            state.conn.set(ConnState::Closed);
                             return;
                         }
                         let _ = app.emit(
                             "port-reconnecting",
                             serde_json::json!({ "name": path, "baud": baud }),
                         );
-                        set_conn_state(&state, ConnState::Reconnecting);
+                        state.conn.set(ConnState::Reconnecting);
                     }
                 }
             }
@@ -310,81 +310,23 @@ fn run_port_manager(
                             if state.stop_reading.load(Ordering::SeqCst) && !stale() {
                                 emit_closed_if_needed(&app);
                             }
-                            set_conn_state(&state, ConnState::Closed);
+                            state.conn.set(ConnState::Closed);
                             return;
                         }
                         register_port(&state, &path, baud, char_size, stop_bits, port);
                         state.connected.store(true, Ordering::SeqCst);
                         state.stop_reading.store(false, Ordering::SeqCst);
                         let _ = app.emit("port-reconnected", ());
-                        set_conn_state(&state, ConnState::Reading);
+                        state.conn.set(ConnState::Reading);
                     }
                     Err(_) => {
                         if stale() || state.connected.load(Ordering::SeqCst) {
-                            set_conn_state(&state, ConnState::Closed);
+                            state.conn.set(ConnState::Closed);
                             return;
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-fn emit_serial_data(app: &tauri::AppHandle, data: Vec<u8>, frame_end: bool) {
-    let _ = app.emit(
-        "serial-data",
-        serde_json::json!({ "bytes": data, "frameEnd": frame_end }),
-    );
-}
-
-fn read_loop(
-    reader: serial2::SerialPort,
-    state: &SerialState,
-    app: &tauri::AppHandle,
-    gen: u32,
-) -> ReadLoopEnd {
-    const GAP_TIMEOUT: Duration = Duration::from_millis(5);
-    // 非侵入计数：读句柄包 MeteredReader 装饰器，循环逻辑不感知计数。
-    let mut reader = crate::conn::MeteredReader::new(reader, state.meter.clone());
-    let mut buf = [0u8; 4096];
-    let mut acc: Vec<u8> = Vec::new();
-    let mut last_time = Instant::now();
-
-    loop {
-        if state.stop_reading.load(Ordering::SeqCst)
-            || state.generation.load(Ordering::SeqCst) != gen
-        {
-            if !acc.is_empty() {
-                emit_serial_data(app, acc.clone(), true);
-            }
-            return ReadLoopEnd::Stopped;
-        }
-        if state.net.tool.is_busy() {
-            std::thread::sleep(Duration::from_millis(10));
-            continue;
-        }
-        match reader.read(&mut buf) {
-            Ok(n) if n > 0 => {
-                acc.extend_from_slice(&buf[..n]);
-                last_time = Instant::now();
-                if acc.len() >= 4096 {
-                    let data = std::mem::take(&mut acc);
-                    emit_serial_data(app, data, false);
-                }
-            }
-            Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => {
-                if !acc.is_empty() && last_time.elapsed() >= GAP_TIMEOUT {
-                    let data = std::mem::take(&mut acc);
-                    emit_serial_data(app, data, true);
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => {
-                log::warn!("Serial read error (device removed?): {}", e);
-                return ReadLoopEnd::DeviceLost;
-            }
-            _ => {}
         }
     }
 }

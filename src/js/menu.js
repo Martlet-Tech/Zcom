@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
-import { getSettings, patchSettings } from './utils.js';
+import { getSettings, patchSettings, copyText } from './utils.js';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import { t } from './i18n.js';
@@ -32,6 +32,21 @@ let sshUser = '';
 let sshPass = '';
 
 export function initMenu() {
+  // 下拉控件共用样板（COM / 连接类型 / 波特率三个下拉同构）。
+  function clearCsSelected(dropdown) {
+    dropdown.querySelectorAll('.cs-option.selected').forEach(e => e.classList.remove('selected'));
+  }
+  function csMoveSelection(dropdown, selector, dir, apply) {
+    const items = [...dropdown.querySelectorAll(selector)];
+    if (!items.length) return;
+    const sel = dropdown.querySelector('.cs-option.selected');
+    const idx = items.indexOf(sel);
+    const next = dir === 'down' ? Math.min(idx + 1, items.length - 1) : Math.max(idx - 1, 0);
+    items.forEach(o => o.classList.remove('selected'));
+    items[next].classList.add('selected');
+    apply(items[next]);
+  }
+
   const comEl = document.getElementById('com-select');
   const comText = document.getElementById('com-select-text');
   const comDropdown = document.getElementById('com-select-dropdown');
@@ -118,7 +133,7 @@ export function initMenu() {
 
   async function selectComOption(el) {
     if (!el) return;
-    comDropdown.querySelectorAll('.cs-option.selected').forEach(e => e.classList.remove('selected'));
+    clearCsSelected(comDropdown);
     el.classList.add('selected');
     const val = el.dataset.value || '';
     const prevPort = currentPort;
@@ -273,7 +288,7 @@ export function initMenu() {
 
   async function selectConnType(el) {
     if (!el) return;
-    connTypeDropdown.querySelectorAll('.cs-option.selected').forEach(e => e.classList.remove('selected'));
+    clearCsSelected(connTypeDropdown);
     el.classList.add('selected');
     const val = el.dataset.value || 'serial';
     closeConnTypeDropdown();
@@ -444,18 +459,11 @@ export function initMenu() {
       if (!comEl.classList.contains('open')) {
         comEl.classList.add('open');
       }
-      const items = [...comDropdown.querySelectorAll('.cs-option:not(.placeholder)')];
-      if (!items.length) return;
-      const sel = comDropdown.querySelector('.cs-option.selected');
-      const idx = items.indexOf(sel);
-      const next = e.key === 'ArrowDown'
-        ? Math.min(idx + 1, items.length - 1)
-        : Math.max(idx - 1, 0);
-      items.forEach(o => o.classList.remove('selected'));
-      items[next].classList.add('selected');
-      comText.textContent = items[next].textContent;
-      currentPort = items[next].dataset.value || null;
-      toggleBtn.disabled = !currentPort;
+      csMoveSelection(comDropdown, '.cs-option:not(.placeholder)', e.key === 'ArrowDown' ? 'down' : 'up', (opt) => {
+        comText.textContent = opt.textContent;
+        currentPort = opt.dataset.value || null;
+        toggleBtn.disabled = !currentPort;
+      });
     }
   });
 
@@ -483,7 +491,7 @@ export function initMenu() {
 
   async function selectBaudOption(el) {
     if (!el) return;
-    baudDropdown.querySelectorAll('.cs-option.selected').forEach(e => e.classList.remove('selected'));
+    clearCsSelected(baudDropdown);
     el.classList.add('selected');
     const val = parseInt(el.dataset.value);
     baudRate = val;
@@ -536,17 +544,10 @@ export function initMenu() {
       if (!baudSelect.classList.contains('open')) {
         baudSelect.classList.add('open');
       }
-      const items = [...baudDropdown.querySelectorAll('.cs-option')];
-      if (!items.length) return;
-      const sel = baudDropdown.querySelector('.cs-option.selected');
-      const idx = items.indexOf(sel);
-      const next = e.key === 'ArrowDown'
-        ? Math.min(idx + 1, items.length - 1)
-        : Math.max(idx - 1, 0);
-      items.forEach(o => o.classList.remove('selected'));
-      items[next].classList.add('selected');
-      baudText.textContent = items[next].textContent;
-      baudRate = parseInt(items[next].dataset.value);
+      csMoveSelection(baudDropdown, '.cs-option', e.key === 'ArrowDown' ? 'down' : 'up', (opt) => {
+        baudText.textContent = opt.textContent;
+        baudRate = parseInt(opt.dataset.value);
+      });
     }
   });
 
@@ -823,7 +824,7 @@ AI agent 可通过 MCP 协议实时读取串口数据、查询状态、发送指
     const textEl = document.getElementById('mcp-prompt-text');
     if (!textEl) return;
     textEl.select();
-    navigator.clipboard.writeText(textEl.value).catch(() => {});
+    copyText(textEl.value);
   });
 
   function closeMcpPrompt() {

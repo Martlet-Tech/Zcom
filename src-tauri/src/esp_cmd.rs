@@ -268,6 +268,36 @@ fn write_step_bat(script: &str) -> Result<PathBuf, String> {
     Ok(bat)
 }
 
+/// CREATE_NO_WINDOW：所有子进程都不该弹出控制台窗口（烧录、环境探测、
+/// 取消时的 taskkill 同理），否则取消烧录会闪出黑窗。
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+/// 统一的 IDF 子进程启动样板：写临时 bat → 剥离 MSYS 变量 → 双管道 spawn。
+/// 错误以原始 `io::Error` 返回，由调用方按其上下文格式化文案。
+fn spawn_idf_bat(cwd: &str, script: &str) -> Result<Child, std::io::Error> {
+    let bat = write_step_bat(script).map_err(std::io::Error::other)?;
+    let bat_path = bat.to_string_lossy().to_string();
+    let mut cmd = Command::new("cmd");
+    cmd.arg("/C")
+        .arg(&bat_path)
+        .current_dir(cwd)
+        .env("PYTHONUNBUFFERED", "1")
+        // 从 Git Bash 启动时这些变量会让 export/activate 脚本拒绝执行。
+        .env_remove("MSYSTEM")
+        .env_remove("MSYS")
+        .env_remove("MINGW_PREFIX")
+        .env_remove("MINGW_CHOST")
+        .env_remove("MSYSTEM_CHOST")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn()
+}
+
 /// Runs one raw cmd script (blocking). Returns:
 /// - Ok(true)  success (exit 0)
 /// - Ok(false) non-zero exit
@@ -285,21 +315,7 @@ fn run_cmd(
     script: &str,
     cwd: &str,
 ) -> Result<bool, String> {
-    let bat = write_step_bat(script)?;
-    let bat_path = bat.to_string_lossy().to_string();
-    let mut child = Command::new("cmd")
-        .arg("/C")
-        .arg(&bat_path)
-        .current_dir(cwd)
-        .env("PYTHONUNBUFFERED", "1")
-        .env_remove("MSYSTEM")
-        .env_remove("MSYS")
-        .env_remove("MINGW_PREFIX")
-        .env_remove("MINGW_CHOST")
-        .env_remove("MSYSTEM_CHOST")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    let mut child = spawn_idf_bat(cwd, script)
         .map_err(|e| format!("Failed to start {}: {}", stage, e))?;
 
     let stdout = child.stdout.take();
@@ -538,9 +554,14 @@ pub async fn esp_flash_cancel(handle: tauri::State<'_, EspHandle>) -> Result<(),
     if let Some(mut c) = child {
         let pid = c.id();
         let _ = c.kill();
-        let _ = Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .output();
+        let mut cmd = Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let _ = cmd.output();
     }
     Ok(())
 }
@@ -738,25 +759,7 @@ fn run_probe(python: &str, activate: &Path, idf_path: &str) -> (bool, String) {
         python,
         activate.to_string_lossy()
     );
-    let bat = match write_step_bat(&script) {
-        Ok(b) => b,
-        Err(e) => return (false, e),
-    };
-    let bat_path = bat.to_string_lossy().to_string();
-    let mut child = match Command::new("cmd")
-        .arg("/C")
-        .arg(&bat_path)
-        .current_dir(idf_path)
-        .env("PYTHONUNBUFFERED", "1")
-        .env_remove("MSYSTEM")
-        .env_remove("MSYS")
-        .env_remove("MINGW_PREFIX")
-        .env_remove("MINGW_CHOST")
-        .env_remove("MSYSTEM_CHOST")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
+    let mut child = match spawn_idf_bat(idf_path, &script) {
         Ok(c) => c,
         Err(e) => return (false, format!("启动失败: {}", e)),
     };

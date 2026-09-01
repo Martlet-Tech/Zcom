@@ -89,6 +89,22 @@ export function bytesToHex(bytes) {
   return bytes.map(b => b.toString(16).toUpperCase().padStart(2, '0')).join(' ');
 }
 
+/// 写剪贴板，静默吞错（WebView 无剪贴板权限时不打扰用户）。
+export function copyText(text) {
+  if (!text) return;
+  navigator.clipboard.writeText(text).catch(() => {});
+}
+
+/// 文本按 UTF-8 编码成字节数组。
+export function textToUtf8Bytes(text) {
+  return Array.from(new TextEncoder().encode(text));
+}
+
+/// 文本的 Hex 串（大写、空格分隔），与 hex 发送语义一致。
+export function textToHex(text) {
+  return bytesToHex(textToUtf8Bytes(text));
+}
+
 /// CP437 glyphs for bytes 0x80..=0xFF: every high byte gets a displayable
 /// symbol (box drawing, block chars, greek, math) instead of a tofu box.
 const CP437 = [
@@ -163,13 +179,20 @@ export function decodeDisplay(bytes, encoding, showEscapes = true) {
   return out;
 }
 
+/// 补零到两位（时间戳 / 文件名通用）。
+export function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+/// 行内时间戳 `HH:MM:SS.mmm`（接收区 [R]/[T] 前缀）。
 export function timestamp() {
   const d = new Date();
-  const h = String(d.getHours()).padStart(2, '0');
-  const m = String(d.getMinutes()).padStart(2, '0');
-  const s = String(d.getSeconds()).padStart(2, '0');
-  const ms = String(d.getMilliseconds()).padStart(3, '0');
-  return `${h}:${m}:${s}.${ms}`;
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+}
+
+/// 文件名时间戳 `YYMMDD-HHMMSS`（保存接收文件的默认名）。
+export function fileStamp(d = new Date()) {
+  return `${String(d.getFullYear()).slice(2)}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
 }
 
 export function formatByteCount(n) {

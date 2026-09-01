@@ -1,4 +1,5 @@
-use crate::conn::{ConnHandle, Meter, MODE_SSH};
+use crate::conn::{ConnHandle, Meter, GAP_TIMEOUT, MODE_SSH};
+use crate::emitter::emit_serial_data;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -11,7 +12,6 @@ use russh::keys::ssh_key::{HashAlg, PublicKey};
 use russh::keys::PrivateKeyWithHashAlg;
 use russh::ChannelId;
 
-const GAP_TIMEOUT: Duration = Duration::from_millis(5);
 const HOST_KEY_PENDING: &str = "HOST_KEY_PENDING";
 const FLUSH_CHUNK: usize = 4096;
 
@@ -270,13 +270,6 @@ fn flush_if_idle(state: &SshState, app: &tauri::AppHandle) {
         drop(guard);
         emit_serial_data(app, data, true);
     }
-}
-
-fn emit_serial_data(app: &tauri::AppHandle, data: Vec<u8>, frame_end: bool) {
-    let _ = app.emit(
-        "serial-data",
-        serde_json::json!({ "bytes": data, "frameEnd": frame_end }),
-    );
 }
 
 pub(crate) async fn ssh_disconnect_inner(ssh: &SshState) -> Result<(), String> {

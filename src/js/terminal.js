@@ -5,17 +5,13 @@ import '@xterm/xterm/css/xterm.css';
 import { TerminalZoom, getZoomLevel } from './zoom.js';
 import { t } from './i18n.js';
 import { showContextMenu } from './context-menu.js';
+import { copyText, textToUtf8Bytes } from './utils.js';
 
 let term = null;
 let fitAddon = null;
 let termZoom = null;
 let baseFontSize = 14;
 let echoEnabled = true;
-
-/// xterm v6 没有 copySelection()，复制只能自己走剪贴板。
-function copyToClipboard(text) {
-  if (text) navigator.clipboard.writeText(text).catch(() => {});
-}
 
 /// 终端右键菜单。xterm 本身不提供右键菜单，这里补上最基本的复制/粘贴。
 /// 粘贴走 term.paste()，等价于把剪贴板内容当作键盘输入发给对端。
@@ -27,7 +23,7 @@ function showTerminalContextMenu(e) {
       label: t('ctx.copySelected'),
       shortcut: 'Ctrl+Shift+C',
       disabled: !hasSel,
-      action: () => copyToClipboard(term.getSelection()),
+      action: () => copyText(term.getSelection()),
     },
     {
       label: t('ctx.paste'),
@@ -49,7 +45,7 @@ function showTerminalContextMenu(e) {
         term.selectAll();
         const all = term.getSelection();
         term.clearSelection();
-        copyToClipboard(all);
+        copyText(all);
       },
     },
     { label: t('ctx.clearTerminal'), action: () => clearTerminal() },
@@ -100,7 +96,7 @@ export function createTerminal(settings) {
   echoEnabled = settings.echoEnabled !== false;
 
   term.onData((data) => {
-    const bytes = Array.from(new TextEncoder().encode(data));
+    const bytes = textToUtf8Bytes(data);
     invoke('send_raw_bytes', { bytes }).catch(() => {});
     if (echoEnabled) {
       document.dispatchEvent(new CustomEvent('terminal-input-echo', { detail: { text: data } }));

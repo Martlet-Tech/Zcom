@@ -74,12 +74,6 @@ impl NetState {
     }
 
     pub async fn to_net_info(&self) -> serde_json::Value {
-        let reconnecting = |conn: &ConnCore| {
-            matches!(
-                *conn.state.lock().unwrap_or_else(|e| e.into_inner()),
-                ConnState::Reconnecting
-            )
-        };
         let remote = self
             .remote
             .lock()
@@ -97,7 +91,7 @@ impl NetState {
             "name": remote,
             "local": local,
             "connected": self.connected.load(Ordering::SeqCst),
-            "reconnecting": reconnecting(&self.conn),
+            "reconnecting": self.conn.is_reconnecting(),
             "tx": self.meter.tx(),
             "rx": self.meter.rx(),
         })
@@ -130,6 +124,22 @@ impl Default for ConnCore {
             state: std::sync::Mutex::new(ConnState::Closed),
             wake: std::sync::Condvar::new(),
         }
+    }
+}
+
+/// 连接状态的读取/写入收敛到 ConnCore 上，避免各 cmd 模块各写一份
+/// `state.conn.state.lock().unwrap_or_else(|e| e.into_inner())` 样板。
+impl ConnCore {
+    pub fn get(&self) -> ConnState {
+        *self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn set(&self, s: ConnState) {
+        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = s;
+    }
+
+    pub fn is_reconnecting(&self) -> bool {
+        matches!(self.get(), ConnState::Reconnecting)
     }
 }
 
@@ -213,19 +223,13 @@ impl SerialState {
     }
 
     pub async fn to_serial_info(&self) -> serde_json::Value {
-        let reconnecting = |conn: &ConnCore| {
-            matches!(
-                *conn.state.lock().unwrap_or_else(|e| e.into_inner()),
-                ConnState::Reconnecting
-            )
-        };
         let name = self.port_name.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
         let connected = self.connected.load(Ordering::SeqCst);
         serde_json::json!({
             "mode": MODE_SERIAL,
             "name": name,
             "connected": connected,
-            "reconnecting": reconnecting(&self.conn),
+            "reconnecting": self.conn.is_reconnecting(),
             "tx": self.meter.tx(),
             "rx": self.meter.rx(),
             "baud": self.baud_rate.load(Ordering::SeqCst),

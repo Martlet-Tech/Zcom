@@ -2,6 +2,7 @@ mod serial_cmd;
 mod checksum;
 mod state;
 mod conn;
+mod emitter;
 mod receive_buffer;
 mod mcp_server;
 mod window_helper;

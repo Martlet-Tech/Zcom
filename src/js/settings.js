@@ -1,4 +1,4 @@
-import { getSettings, saveSettings } from './utils.js';
+import { getSettings, saveSettings, copyText } from './utils.js';
 import { emit } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -364,7 +364,7 @@ export async function initSettings() {
               .map(el => el.textContent.trim())
               .filter(Boolean)
               .join('\n');
-            navigator.clipboard.writeText(text).catch(() => {});
+            copyText(text);
             copyBtnEl.textContent = '✓';
             setTimeout(() => { copyBtnEl.textContent = t('esp.copyResult'); }, 1200);
           });

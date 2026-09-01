@@ -1,20 +1,15 @@
-use crate::conn::{validate_mode, ConnHandle};
+use crate::conn::{pump_read_loop, validate_mode, ConnHandle, ReadLoopEnd};
+use crate::emitter::emit_serial_data;
 use crate::state::{
     ConnState, NetIo, NetState, MODE_TCP_CLIENT, MODE_TCP_SERVER, MODE_UDP_CLIENT,
     MODE_UDP_SERVER,
 };
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex as StdMutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::Emitter;
-
-const GAP_TIMEOUT: Duration = Duration::from_millis(5);
-
-fn set_conn_state(state: &NetState, s: ConnState) {
-    *state.conn.state.lock().unwrap_or_else(|e| e.into_inner()) = s;
-}
 
 fn stale(state: &NetState, gen: u32) -> bool {
     state.generation.load(Ordering::SeqCst) != gen
@@ -95,7 +90,7 @@ pub(crate) async fn net_open_inner(
                 .map_err(|e| format!("Connect {}:{} failed: {}", host, port, e))?;
             stream.set_read_timeout(Some(Duration::from_millis(1))).ok();
             register_io(&state, NetIo::Stream(stream), Some(format!("{}:{}", host, port)));
-            set_conn_state(&state, ConnState::Reading);
+            state.conn.set(ConnState::Reading);
             std::thread::spawn(move || tcp_client_manager(c_state, c_app, addr, gen));
         }
         MODE_TCP_SERVER => {
@@ -106,7 +101,7 @@ pub(crate) async fn net_open_inner(
                 .local
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = Some(format!("0.0.0.0:{}", port));
-            set_conn_state(&state, ConnState::Reading);
+            state.conn.set(ConnState::Reading);
             std::thread::spawn(move || tcp_server_manager(c_state, c_app, listener, gen));
         }
         MODE_UDP_CLIENT => {
@@ -124,7 +119,7 @@ pub(crate) async fn net_open_inner(
                 },
                 Some(format!("{}:{}", host, port)),
             );
-            set_conn_state(&state, ConnState::Reading);
+            state.conn.set(ConnState::Reading);
             std::thread::spawn(move || udp_read_loop(c_state, c_app, gen));
         }
         MODE_UDP_SERVER => {
@@ -144,7 +139,7 @@ pub(crate) async fn net_open_inner(
                 .local
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = Some(format!("0.0.0.0:{}", port));
-            set_conn_state(&state, ConnState::Reading);
+            state.conn.set(ConnState::Reading);
             std::thread::spawn(move || udp_read_loop(c_state, c_app, gen));
         }
         _ => return Err("Unknown connection mode".into()),
@@ -202,70 +197,6 @@ pub async fn net_send_bytes(state: &NetState, bytes: &[u8]) -> Result<(), String
     Ok(())
 }
 
-enum NetReadEnd {
-    Stopped,
-    Lost,
-}
-
-fn emit_serial_data(app: &tauri::AppHandle, data: Vec<u8>, frame_end: bool) {
-    let _ = app.emit(
-        "serial-data",
-        serde_json::json!({ "bytes": data, "frameEnd": frame_end }),
-    );
-}
-
-fn stream_read_loop(
-    stream: &mut TcpStream,
-    state: &NetState,
-    app: &tauri::AppHandle,
-    gen: u32,
-) -> NetReadEnd {
-    // 非侵入计数：流句柄包 MeteredReader 装饰器，循环逻辑不感知计数。
-    let mut reader = crate::conn::MeteredReader::new(stream, state.meter.clone());
-    let mut buf = [0u8; 4096];
-    let mut acc: Vec<u8> = Vec::new();
-    let mut last_time = Instant::now();
-
-    loop {
-        if state.stop_reading.load(Ordering::SeqCst) || stale(state, gen) {
-            if !acc.is_empty() {
-                emit_serial_data(app, acc.clone(), true);
-            }
-            return NetReadEnd::Stopped;
-        }
-        if tool_parked(state) {
-            std::thread::sleep(Duration::from_millis(10));
-            continue;
-        }
-        match reader.read(&mut buf) {
-            Ok(n) if n > 0 => {
-                acc.extend_from_slice(&buf[..n]);
-                last_time = Instant::now();
-                if acc.len() >= 4096 {
-                    let data = std::mem::take(&mut acc);
-                    emit_serial_data(app, data, false);
-                }
-            }
-            Ok(0) => {
-                log::info!("TCP peer closed connection");
-                return NetReadEnd::Lost;
-            }
-            Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => {
-                if !acc.is_empty() && last_time.elapsed() >= GAP_TIMEOUT {
-                    let data = std::mem::take(&mut acc);
-                    emit_serial_data(app, data, true);
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => {
-                log::warn!("TCP read error: {}", e);
-                return NetReadEnd::Lost;
-            }
-            _ => {}
-        }
-    }
-}
-
 fn tcp_client_manager(state: NetState, app: tauri::AppHandle, addr: SocketAddr, gen: u32) {
     loop {
         let phase = *state.conn.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -282,16 +213,27 @@ fn tcp_client_manager(state: NetState, app: tauri::AppHandle, addr: SocketAddr, 
                 let mut stream = match stream {
                     Some(s) => s,
                     None => {
-                        set_conn_state(&state, ConnState::Closed);
+                        state.conn.set(ConnState::Closed);
                         return;
                     }
                 };
-                match stream_read_loop(&mut stream, &state, &app, gen) {
-                    NetReadEnd::Stopped => {
-                        set_conn_state(&state, ConnState::Closed);
+                match pump_read_loop(
+                    &mut stream,
+                    state.meter.clone(),
+                    &app,
+                    "TCP",
+                    || stale(&state, gen),
+                    || tool_parked(&state),
+                    Some(Box::new(|| {
+                        log::info!("TCP peer closed connection");
+                        ReadLoopEnd::DeviceLost
+                    })),
+                ) {
+                    ReadLoopEnd::Stopped => {
+                        state.conn.set(ConnState::Closed);
                         return;
                     }
-                    NetReadEnd::Lost => {
+                    ReadLoopEnd::DeviceLost => {
                         if stale(&state, gen) {
                             return;
                         }
@@ -299,14 +241,14 @@ fn tcp_client_manager(state: NetState, app: tauri::AppHandle, addr: SocketAddr, 
                         state.connected.store(false, Ordering::SeqCst);
                         if !state.auto_reconnect.load(Ordering::SeqCst) {
                             let _ = app.emit("port-closed", ());
-                            set_conn_state(&state, ConnState::Closed);
+                            state.conn.set(ConnState::Closed);
                             return;
                         }
                         let _ = app.emit(
                             "port-reconnecting",
                             serde_json::json!({ "name": addr.to_string(), "baud": 0 }),
                         );
-                        set_conn_state(&state, ConnState::Reconnecting);
+                        state.conn.set(ConnState::Reconnecting);
                     }
                 }
             }
@@ -328,7 +270,7 @@ fn tcp_client_manager(state: NetState, app: tauri::AppHandle, addr: SocketAddr, 
                 match TcpStream::connect(addr) {
                     Ok(stream) => {
                         if state.stop_reading.load(Ordering::SeqCst) || stale(&state, gen) {
-                            set_conn_state(&state, ConnState::Closed);
+                            state.conn.set(ConnState::Closed);
                             return;
                         }
                         stream.set_read_timeout(Some(Duration::from_millis(1))).ok();
@@ -336,7 +278,7 @@ fn tcp_client_manager(state: NetState, app: tauri::AppHandle, addr: SocketAddr, 
                             Some(NetIo::Stream(stream));
                         state.connected.store(true, Ordering::SeqCst);
                         let _ = app.emit("port-reconnected", ());
-                        set_conn_state(&state, ConnState::Reading);
+                        state.conn.set(ConnState::Reading);
                     }
                     Err(_) => {
                         // stay in Reconnecting, retry next interval
@@ -379,9 +321,20 @@ fn tcp_server_manager(state: NetState, app: tauri::AppHandle, listener: TcpListe
                         Some(s) => s,
                         None => break true,
                     };
-                    match stream_read_loop(&mut stream, &state, &app, gen) {
-                        NetReadEnd::Lost => break false,
-                        NetReadEnd::Stopped => break true,
+                    match pump_read_loop(
+                        &mut stream,
+                        state.meter.clone(),
+                        &app,
+                        "TCP",
+                        || stale(&state, gen),
+                        || tool_parked(&state),
+                        Some(Box::new(|| {
+                            log::info!("TCP peer closed connection");
+                            ReadLoopEnd::DeviceLost
+                        })),
+                    ) {
+                        ReadLoopEnd::DeviceLost => break false,
+                        ReadLoopEnd::Stopped => break true,
                     }
                 };
 
@@ -451,7 +404,7 @@ fn cleanup_and_close(state: &NetState, app: &tauri::AppHandle) {
     *state.remote.lock().unwrap_or_else(|e| e.into_inner()) = None;
     state.connected.store(false, Ordering::SeqCst);
     let _ = app.emit("port-closed", ());
-    set_conn_state(state, ConnState::Closed);
+    state.conn.set(ConnState::Closed);
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
-import { timestamp, bytesToHex, getSettings, decodeDisplay } from './utils.js';
+import { timestamp, bytesToHex, getSettings, decodeDisplay, copyText, textToHex, textToUtf8Bytes, fileStamp } from './utils.js';
 import { termWrite, clearTerminal } from './terminal.js';
 import { t } from './i18n.js';
 import { ReceiveZoom } from './zoom.js';
@@ -163,16 +163,6 @@ function expandFold(badge) {
 
 // ===== 右键菜单 =====
 
-function copyText(text) {
-  if (!text) return;
-  navigator.clipboard.writeText(text).catch(() => {});
-}
-
-/// 文本按 UTF-8 编码转成 Hex 串（与发送区 hex 语义一致：大写、空格分隔）。
-function textToHex(text) {
-  return bytesToHex(Array.from(new TextEncoder().encode(text)));
-}
-
 /// 接收区当前可见内容（尊重过滤），每行一条。
 function getReceiveText() {
   if (!receiveContent) return '';
@@ -282,9 +272,7 @@ export async function saveReceiveToFile() {
   if (!text) return;
   try {
     const now = new Date();
-    const p = (n) => String(n).padStart(2, '0');
-    const yy = String(now.getFullYear()).slice(2);
-    const stamp = `${yy}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
+    const stamp = fileStamp(now);
     const path = await save({
       defaultPath: stamp + '.txt',
       filters: [{ name: 'Text Files', extensions: ['txt', 'log'] }, { name: 'All Files', extensions: ['*'] }],
@@ -518,8 +506,8 @@ function appendEchoFrame(text, marker, alreadyHex = false) {
   const display = alreadyHex
     ? text
     : (hexDisplay
-      ? bytesToHex(Array.from(new TextEncoder().encode(text)))
-      : decodeDisplay(Array.from(new TextEncoder().encode(text)), encoding, showEscapes));
+      ? textToHex(text)
+      : decodeDisplay(textToUtf8Bytes(text), encoding, showEscapes));
   const line = buildFrameEl(marker, '');
   receiveContent.appendChild(line);
   line.appendChild(document.createTextNode(display));
@@ -653,7 +641,7 @@ export async function initReceive() {
     if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
       const range = sel.getRangeAt(0);
       if (receiveContent && receiveContent.contains(range.commonAncestorContainer)) {
-        const bytes = new TextEncoder().encode(sel.toString()).length;
+        const bytes = textToUtf8Bytes(sel.toString()).length;
         document.dispatchEvent(new CustomEvent('selection-bytes-changed', { detail: { bytes } }));
         return;
       }

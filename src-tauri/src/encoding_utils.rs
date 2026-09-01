@@ -174,6 +174,7 @@ pub(crate) fn get_port_description(name: &str) -> Option<String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW：wmic 只是查数据，不该闪出控制台窗口。
         cmd.creation_flags(0x08000000);
     }
     let output = cmd

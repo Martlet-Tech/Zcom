@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { getSettings, patchSettings, formatByteCount } from './utils.js';
+import { getSettings, patchSettings, formatByteCount, copyText } from './utils.js';
 import { t } from './i18n.js';
 import { PortState, portFSM } from './serial-state.js';
 
@@ -121,7 +121,7 @@ export async function initStatusBar() {
   });
   statTx.addEventListener('dblclick', () => {
     if (txClickTimer) { clearTimeout(txClickTimer); txClickTimer = null; }
-    navigator.clipboard.writeText(statTx.textContent.replace('Tx: ', ''));
+    copyText(statTx.textContent.replace('Tx: ', ''));
   });
 
   statRx.addEventListener('click', () => {
@@ -134,7 +134,7 @@ export async function initStatusBar() {
   });
   statRx.addEventListener('dblclick', () => {
     if (rxClickTimer) { clearTimeout(rxClickTimer); rxClickTimer = null; }
-    navigator.clipboard.writeText(statRx.textContent.replace('Rx: ', ''));
+    copyText(statRx.textContent.replace('Rx: ', ''));
   });
 
   // TX/RX from the terminal pipeline: backend Meter emits io-stats (throttled
