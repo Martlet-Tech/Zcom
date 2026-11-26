@@ -1,4 +1,5 @@
 use crate::receive_buffer::ReceiveBuffer;
+use crate::raw_stream::RawStream;
 use crate::serial_cmd;
 use axum::{
     extract::State,
@@ -31,6 +32,7 @@ impl McpServerHandle {
 
 struct AppState {
     buffer: ReceiveBuffer,
+    raw: RawStream,
     conn: crate::conn::ConnHandle,
     esp: crate::esp_cmd::EspHandle,
     app_handle: tauri::AppHandle,
@@ -40,6 +42,7 @@ impl Clone for AppState {
     fn clone(&self) -> Self {
         Self {
             buffer: self.buffer.clone(),
+            raw: self.raw.clone(),
             conn: self.conn.clone(),
             esp: self.esp.clone(),
             app_handle: self.app_handle.clone(),
@@ -92,6 +95,12 @@ async fn handle_resources_list(id: Value) -> (StatusCode, Json<Value>) {
                 "mimeType": "text/plain"
             },
             {
+                "uri": "serial://receive/raw",
+                "name": "原始接收字节流",
+                "description": "所有管线收到的原始字节(UTF-8 损耗解码, 上限 1MiB), 与 UI 显示模式无关",
+                "mimeType": "text/plain"
+            },
+            {
                 "uri": "serial://port",
                 "name": "串口状态",
                 "description": "当前串口连接状态信息",
@@ -112,6 +121,18 @@ async fn handle_resources_read(state: &AppState, body: &Value, id: Value) -> (St
             let resp = jsonrpc_success(id, json!({
                 "contents": [{
                     "uri": "serial://receive/content",
+                    "mimeType": "text/plain",
+                    "text": text
+                }]
+            }));
+            (StatusCode::OK, Json(resp))
+        }
+        "serial://receive/raw" => {
+            let bytes = state.raw.read_all();
+            let text = String::from_utf8_lossy(&bytes);
+            let resp = jsonrpc_success(id, json!({
+                "contents": [{
+                    "uri": "serial://receive/raw",
                     "mimeType": "text/plain",
                     "text": text
                 }]
@@ -142,6 +163,22 @@ async fn handle_tools_list(id: Value) -> (StatusCode, Json<Value>) {
             {
                 "name": "get_receive_content",
                 "description": "获取串口接收到的全部文本数据",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {}
+                }
+            },
+            {
+                "name": "get_raw_stream",
+                "description": "获取原始接收字节流(UTF-8 损耗解码), 不受终端/调试视图模式影响",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {}
+                }
+            },
+            {
+                "name": "clear_raw_stream",
+                "description": "清空 MCP 原始接收字节流缓冲",
                 "inputSchema": {
                     "type": "object",
                     "properties": {}
@@ -223,6 +260,27 @@ async fn handle_tools_call(state: &AppState, body: &Value, id: Value) -> (Status
                 "content": [{
                     "type": "text",
                     "text": text
+                }]
+            }));
+            (StatusCode::OK, Json(resp))
+        }
+        "get_raw_stream" => {
+            let bytes = state.raw.read_all();
+            let text = String::from_utf8_lossy(&bytes);
+            let resp = jsonrpc_success(id, json!({
+                "content": [{
+                    "type": "text",
+                    "text": text
+                }]
+            }));
+            (StatusCode::OK, Json(resp))
+        }
+        "clear_raw_stream" => {
+            state.raw.clear();
+            let resp = jsonrpc_success(id, json!({
+                "content": [{
+                    "type": "text",
+                    "text": "原始接收流已清空"
                 }]
             }));
             (StatusCode::OK, Json(resp))
@@ -397,6 +455,7 @@ pub async fn mcp_start(
     app_handle: tauri::AppHandle,
     handle: tauri::State<'_, McpServerHandle>,
     buffer: tauri::State<'_, ReceiveBuffer>,
+    raw: tauri::State<'_, RawStream>,
     conn: tauri::State<'_, crate::conn::ConnHandle>,
     esp: tauri::State<'_, crate::esp_cmd::EspHandle>,
     port: u16,
@@ -409,6 +468,7 @@ pub async fn mcp_start(
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let state = AppState {
         buffer: (*buffer).clone(),
+        raw: (*raw).clone(),
         conn: (*conn).clone(),
         esp: (*esp).clone(),
         app_handle: app_handle.clone(),

@@ -4,6 +4,7 @@ mod state;
 mod conn;
 mod emitter;
 mod receive_buffer;
+mod raw_stream;
 mod mcp_server;
 mod window_helper;
 mod encoding_utils;
@@ -104,6 +105,7 @@ pub fn run() {
         .manage(ssh)
         .manage(EspHandle::new())
         .manage(ReceiveBuffer::new())
+        .manage(raw_stream::RawStream::default())
         .manage(McpServerHandle::new())
         .manage(state::LocaleState::default())
         .invoke_handler(tauri::generate_handler![
