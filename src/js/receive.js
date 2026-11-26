@@ -42,10 +42,8 @@ let prevFrameRaw = '';
 
 let openFrame = null;
 let frameText = '';
-let framePure = '';   // pure decoded text of the current frame (MCP buffer)
 
-let mcpBuffer = [];
-let mcpFlushTimer = null;
+// MCP 读取 Rust 侧 RawStream：UI 帧聚合不再参与 MCP 数据通道。
 
 function matchesFilter(text) {
   if (!filterText) return true;
@@ -421,14 +419,12 @@ function applyFrameActions(actions) {
         openFrame = buildFrameEl(a.marker, '');
         receiveContent.appendChild(openFrame);
         frameText = '';
-        framePure = '';
       }
     } else if (a.type === 'frame-append') {
       if (!openFrame) {
         openFrame = buildFrameEl(null, '');
         receiveContent.appendChild(openFrame);
         frameText = '';
-        framePure = '';
       }
       openFrame.appendChild(document.createTextNode(a.text));
       frameText += a.text;
@@ -441,15 +437,13 @@ function applyFrameActions(actions) {
   }
 }
 
-/// Closes the current R-frame: fold/filter/mcp/eviction.
+/// Closes the current R-frame: fold/filter/eviction.
 function finalizeFrame() {
   if (!openFrame) return;
   const line = openFrame;
   const raw = frameText;
-  const pure = framePure;
   openFrame = null;
   frameText = '';
-  framePure = '';
 
   if (foldEnabled) {
     if (foldActive && foldBadge && raw === foldText) {
@@ -474,8 +468,6 @@ function finalizeFrame() {
         const marker = line.dataset.marker || null;
         const badge = createFoldBadge(marker, raw, frameRepeat);
         receiveContent.appendChild(badge);
-        for (let i = 0; i < frameRepeat - 1; i++) mcpBuffer.pop();
-        mcpBuffer.push(pure);
         foldActive = true;
         foldText = raw;
         foldCount = frameRepeat;
@@ -491,7 +483,6 @@ function finalizeFrame() {
   prevFrameRaw = raw;
 
   if (filterText && !matchesFilter(raw)) line.style.display = 'none';
-  mcpBuffer.push(pure);
   evictIfNeeded();
   if (autoScroll) receiveArea.scrollTop = receiveArea.scrollHeight;
 }
@@ -512,7 +503,6 @@ function appendEchoFrame(text, marker, alreadyHex = false) {
   receiveContent.appendChild(line);
   line.appendChild(document.createTextNode(display));
   if (filterText && !matchesFilter(display)) line.style.display = 'none';
-  mcpBuffer.push(text);
   evictIfNeeded();
   if (autoScroll) receiveArea.scrollTop = receiveArea.scrollHeight;
 }
@@ -539,8 +529,6 @@ export async function appendData({ bytes, frameEnd }, direction) {
     hexDisplay ? bytesToHex(bytes) : decodeDisplay(bytes, encoding, showEscapes),
     { frameEnd: !!frameEnd, marker },
   );
-  if (actions.some(a => a.type === 'frame-start')) framePure = '';
-  framePure += text;
   applyFrameActions(actions);
 }
 
@@ -649,7 +637,6 @@ export async function initReceive() {
     document.dispatchEvent(new CustomEvent('selection-bytes-changed', { detail: { bytes: null } }));
   });
 
-  mcpFlushTimer = setInterval(flushMcp, 1000);
 }
 
 function clearReceiveLines() {
@@ -658,7 +645,6 @@ function clearReceiveLines() {
   }
   openFrame = null;
   frameText = '';
-  framePure = '';
   layout.reset();
   foldActive = false;
   foldBadge = null;
@@ -666,26 +652,12 @@ function clearReceiveLines() {
   foldCount = 0;
   frameRepeat = 0;
   prevFrameRaw = '';
-  mcpBuffer = [];
 }
 
 export async function clearReceive() {
-  await flushMcp();
   clearReceiveLines();
   clearTerminal();
-  invoke('mcp_clear_buffer').catch(() => {});
   invoke('reset_io_counters').catch(() => {});
-}
-
-async function flushMcp() {
-  if (mcpBuffer.length === 0) return;
-  const lines = mcpBuffer.splice(0);
-  try {
-    await invoke('mcp_push_lines', { lines });
-  } catch {
-    mcpBuffer.unshift(...lines);
-    console.warn('MCP flush failed, will retry');
-  }
 }
 
 export function setHexDisplay(v) {

@@ -3,7 +3,6 @@ mod checksum;
 mod state;
 mod conn;
 mod emitter;
-mod receive_buffer;
 mod raw_stream;
 mod mcp_server;
 mod window_helper;
@@ -17,7 +16,6 @@ use conn::{ConnHandle, Meter, ToolGate};
 use esp_cmd::EspHandle;
 use ssh_cmd::SshState;
 use state::{NetState, SerialState};
-use receive_buffer::ReceiveBuffer;
 use mcp_server::McpServerHandle;
 use tauri::Manager;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
@@ -104,7 +102,6 @@ pub fn run() {
         .manage(conn)
         .manage(ssh)
         .manage(EspHandle::new())
-        .manage(ReceiveBuffer::new())
         .manage(raw_stream::RawStream::default())
         .manage(McpServerHandle::new())
         .manage(state::LocaleState::default())
@@ -141,8 +138,6 @@ pub fn run() {
             mcp_server::mcp_start,
             mcp_server::mcp_stop,
             mcp_server::mcp_get_status,
-            receive_buffer::mcp_push_lines,
-            receive_buffer::mcp_clear_buffer,
             open_devtools,
             set_window_title,
             set_tray_menu_language,

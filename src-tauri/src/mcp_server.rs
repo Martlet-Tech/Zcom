@@ -1,4 +1,3 @@
-use crate::receive_buffer::ReceiveBuffer;
 use crate::raw_stream::RawStream;
 use crate::serial_cmd;
 use axum::{
@@ -31,7 +30,6 @@ impl McpServerHandle {
 }
 
 struct AppState {
-    buffer: ReceiveBuffer,
     raw: RawStream,
     conn: crate::conn::ConnHandle,
     esp: crate::esp_cmd::EspHandle,
@@ -41,7 +39,6 @@ struct AppState {
 impl Clone for AppState {
     fn clone(&self) -> Self {
         Self {
-            buffer: self.buffer.clone(),
             raw: self.raw.clone(),
             conn: self.conn.clone(),
             esp: self.esp.clone(),
@@ -91,7 +88,7 @@ async fn handle_resources_list(id: Value) -> (StatusCode, Json<Value>) {
             {
                 "uri": "serial://receive/content",
                 "name": "接收区内容",
-                "description": "串口助手的全部接收数据",
+                "description": "原始接收字节流(兼容旧 URI, 与 UI 显示模式无关)",
                 "mimeType": "text/plain"
             },
             {
@@ -116,8 +113,9 @@ async fn handle_resources_read(state: &AppState, body: &Value, id: Value) -> (St
 
     match uri {
         "serial://receive/content" => {
-            let lines = state.buffer.read_all().await;
-            let text = lines.join("\n");
+            // 兼容旧 URI：语义切换为原始字节流（与 UI 模式无关）
+            let bytes = state.raw.read_all();
+            let text = String::from_utf8_lossy(&bytes);
             let resp = jsonrpc_success(id, json!({
                 "contents": [{
                     "uri": "serial://receive/content",
@@ -162,7 +160,7 @@ async fn handle_tools_list(id: Value) -> (StatusCode, Json<Value>) {
         "tools": [
             {
                 "name": "get_receive_content",
-                "description": "获取串口接收到的全部文本数据",
+                "description": "获取原始接收字节流(兼容旧工具名, 与 UI 显示模式无关)",
                 "inputSchema": {
                     "type": "object",
                     "properties": {}
@@ -254,8 +252,9 @@ async fn handle_tools_call(state: &AppState, body: &Value, id: Value) -> (Status
 
     match tool_name {
         "get_receive_content" => {
-            let lines = state.buffer.read_all().await;
-            let text = lines.join("\n");
+            // 兼容旧工具名：返回原始字节流
+            let bytes = state.raw.read_all();
+            let text = String::from_utf8_lossy(&bytes);
             let resp = jsonrpc_success(id, json!({
                 "content": [{
                     "type": "text",
@@ -330,6 +329,7 @@ async fn handle_tools_call(state: &AppState, body: &Value, id: Value) -> (Status
             }
         }
         "clear_receive" => {
+            state.raw.clear();
             let _ = state.app_handle.emit("clear-receive", ());
             let resp = jsonrpc_success(id, json!({
                 "content": [{
@@ -454,7 +454,6 @@ async fn handle_mcp(
 pub async fn mcp_start(
     app_handle: tauri::AppHandle,
     handle: tauri::State<'_, McpServerHandle>,
-    buffer: tauri::State<'_, ReceiveBuffer>,
     raw: tauri::State<'_, RawStream>,
     conn: tauri::State<'_, crate::conn::ConnHandle>,
     esp: tauri::State<'_, crate::esp_cmd::EspHandle>,
@@ -467,7 +466,6 @@ pub async fn mcp_start(
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let state = AppState {
-        buffer: (*buffer).clone(),
         raw: (*raw).clone(),
         conn: (*conn).clone(),
         esp: (*esp).clone(),

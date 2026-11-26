@@ -777,13 +777,13 @@ AI agent 可通过 MCP 协议实时读取串口数据、查询状态、发送指
 
 ## 可用资源
 
-- serial://receive/content  — 串口接收区的全部文本数据（调试视图帧文本）
-- serial://receive/raw     — 原始接收字节流（UTF-8 损耗解码，不受终端/调试模式影响）
+- serial://receive/content  — 原始接收字节流（兼容旧 URI，不受终端/调试模式影响）
+- serial://receive/raw     — 同上，语义更明确的别名
 - serial://port           — 串口连接状态和参数
 
 ## 可用工具
 
-- get_receive_content()    — 获取所有接收数据（调试视图帧文本）
+- get_receive_content()    — 获取原始接收字节流（兼容旧工具名）
 - get_raw_stream()         — 获取原始接收字节流（任何显示模式下都有效）
 - clear_raw_stream()       — 清空原始接收流缓冲
 - get_port_status()        — 获取端口状态（端口名、波特率、连接状态、收发字节数）
