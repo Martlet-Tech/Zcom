@@ -47,7 +47,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const statusEl = document.getElementById('status-debug');
     if (statusEl) statusEl.style.display = isTerminal ? 'none' : '';
 
-    document.querySelectorAll('.view-item').forEach(item => {
+    // 只禁用「视图」菜单项；帮助菜单复用 .view-item 样式，不应一起禁用
+    document.querySelectorAll('#view-dropdown .view-item').forEach(item => {
       item.classList.toggle('disabled', isTerminal);
     });
 
