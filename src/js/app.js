@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { initTitlebar } from './titlebar.js';
 import { initMenu, initHelpMenu } from './menu.js';
-import { initReceive, clearReceive, setHexDisplay, setShowTimestamp, applyReceiveStyle, isTerminalMode, setTerminalMode } from './receive.js';
+import { initReceive, clearReceive, setHexDisplay, setShowTimestamp, applyReceiveStyle, isTerminalMode, setTerminalMode, syncDebugFollowState } from './receive.js';
 import { createTerminal, termFit, setTerminalVisible } from './terminal.js';
 import { initBottom } from './bottom.js';
 import { initStatusBar } from './statusbar.js';
@@ -12,6 +12,7 @@ import { initSettings } from './settings.js';
 import { getSettings, patchSettings } from './utils.js';
 import { Keybindings } from './keybindings.js';
 import { setLang, applyI18n, getLang, detectLang } from './i18n.js';
+import { initFollowPill, setFollowPillMode } from './follow-pill.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const settings = await getSettings();
@@ -32,6 +33,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await initStatusBar();
   await initViewMenu();
   await initSettings();
+  initFollowPill();
 
   // Terminal is the primary data path: created once at startup and kept
   // alive forever. Mode switching only toggles which view is visible.
@@ -56,6 +58,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       b.classList.toggle('active', b.dataset.mode === (isTerminal ? 'terminal' : 'standard')));
 
     setTerminalVisible(isTerminal);
+    setFollowPillMode(isTerminal ? 'terminal' : 'debug');
+    // display 从 none 恢复后需等 layout 完成，clientHeight/scrollHeight 才有效。
+    if (!isTerminal) requestAnimationFrame(syncDebugFollowState);
   }
 
   // Mode switch handler: visibility only, data keeps flowing to both views.

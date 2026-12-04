@@ -6,12 +6,21 @@ import { TerminalZoom, getZoomLevel } from './zoom.js';
 import { t } from './i18n.js';
 import { showContextMenu } from './context-menu.js';
 import { copyText, textToUtf8Bytes } from './utils.js';
+import { registerResumeAction, addUnread, setFollowing } from './follow-pill.js';
 
 let term = null;
 let fitAddon = null;
 let termZoom = null;
 let baseFontSize = 14;
 let echoEnabled = true;
+
+/// xterm 的 viewportY 是当前视口顶行，baseY 是能滚到的最大行号；
+/// 两者相等（或视口更大）即表示贴着最后一行。
+function terminalAtBottom() {
+  if (!term) return true;
+  const buf = term.buffer.active;
+  return buf.viewportY >= buf.baseY;
+}
 
 /// 终端右键菜单。xterm 本身不提供右键菜单，这里补上最基本的复制/粘贴。
 /// 粘贴走 term.paste()，等价于把剪贴板内容当作键盘输入发给对端。
@@ -108,6 +117,14 @@ export function createTerminal(settings) {
     invoke('ssh_resize', { cols, rows }).catch(() => {});
   });
 
+  // 用户上滚 / 滚回底部都会触发 onScroll，用它同步胶囊的跟随状态。
+  term.onScroll(() => {
+    setFollowing('terminal', terminalAtBottom());
+  });
+
+  registerResumeAction('terminal', () => term.scrollToBottom());
+  setFollowing('terminal', true);
+
   document.addEventListener('settings-applied', (e) => {
     echoEnabled = e.detail.echoEnabled !== false;
   });
@@ -124,12 +141,24 @@ export function setTerminalVisible(visible) {
   if (!container) return;
   container.classList.toggle('hidden', !visible);
   if (visible) {
-    requestAnimationFrame(() => termFit());
+    requestAnimationFrame(() => {
+      termFit();
+      syncTerminalFollowState();
+    });
   }
 }
 
+/// 与调试视图对称：切回终端时按真实 viewport 位置重新判定跟随状态。
+export function syncTerminalFollowState() {
+  setFollowing('terminal', terminalAtBottom());
+}
+
 export function termWrite(text) {
-  if (term) term.write(text);
+  if (!term) return;
+  const wasFollowing = terminalAtBottom();
+  term.write(text);
+  // 写完后判断：若用户此前已脱离跟随，累计未读；xterm 自己不会自动滚。
+  if (!wasFollowing) addUnread('terminal');
 }
 
 export function termFit() {

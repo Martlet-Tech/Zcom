@@ -380,6 +380,44 @@ select:focus, input:focus, textarea:focus {
   min-height: 0;
   overflow: hidden;
   background: var(--bg);
+  position: relative;
+}
+
+/* ===== Follow pill (右下角回到最新) ===== */
+#follow-pill {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 16px;
+  background: var(--bg2);
+  color: var(--accent);
+  font-family: var(--receive-font);
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+#follow-pill.hidden { display: none; }
+#follow-pill:hover { background: var(--bg3); }
+#follow-pill .pill-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 13px;
+  font-weight: bold;
+  line-height: 1;
 }
 
 /* ===== Receive Area ===== */

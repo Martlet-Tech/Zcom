@@ -81,6 +81,10 @@
     "clearTerminal": "Clear Terminal",
     "resetTerminal": "Reset Terminal"
   },
+  "follow": {
+    "pill": "Back to latest",
+    "pillWithCount": "{n} new · Back to latest"
+  },
   "filter": {
     "placeholder": "Filter...",
     "caseSensitive": "Case sensitive",
