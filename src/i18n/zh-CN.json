@@ -81,6 +81,10 @@
     "clearTerminal": "清空终端",
     "resetTerminal": "重置终端"
   },
+  "follow": {
+    "pill": "回到最新",
+    "pillWithCount": "{n} 条新数据 · 回到最新"
+  },
   "filter": {
     "placeholder": "过滤...",
     "caseSensitive": "大小写敏感",

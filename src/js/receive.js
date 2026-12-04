@@ -8,6 +8,7 @@ import { t } from './i18n.js';
 import { ReceiveZoom } from './zoom.js';
 import { FrameLayout } from './frame-layout.js';
 import { showContextMenu } from './context-menu.js';
+import { registerResumeAction, addUnread, setFollowing } from './follow-pill.js';
 
 export let isTerminalMode = false;
 export function setTerminalMode(v) { isTerminalMode = v; }
@@ -284,7 +285,19 @@ export async function saveReceiveToFile() {
 
 export function setAutoScroll(v) {
   autoScroll = v;
+  setFollowing('debug', v);
   if (v && receiveArea) receiveArea.scrollTop = receiveArea.scrollHeight;
+}
+
+/// 视图从 display:none 恢复后，隐藏期间的数据追加不会更新 scrollTop，
+/// 变量 autoScroll 可能与真实滚动位置脱节。
+/// 本函数只按真实几何重新判定"是否贴底"，不做任何滚动——进度停在哪儿是你的事，
+/// 我们只负责：不在最新就把胶囊显示出来。
+export function syncDebugFollowState() {
+  if (!receiveArea) return;
+  const atBottom = receiveArea.scrollHeight - receiveArea.scrollTop - receiveArea.clientHeight < 30;
+  autoScroll = atBottom;
+  setFollowing('debug', atBottom);
 }
 
 function foldConsecutiveBelow(badge) {
@@ -518,6 +531,9 @@ export async function appendData({ bytes, frameEnd }, direction) {
   // Terminal is the primary data path: always feed it, regardless of mode.
   termWrite(text);
 
+  // 用户已上滚看历史时，新数据不会打断视线，只在胶囊上累计未读。
+  if (!autoScroll) addUnread('debug');
+
   // Debug view is the mirror: one frame = one div, raw content, long frames
   // are flushed progressively (256B chunks, see FrameLayout). Display form
   // (hex / control pictures / CP437) is a frontend-only concern — the MCP
@@ -567,10 +583,15 @@ export async function initReceive() {
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
     if (!atBottom && autoScroll) {
       autoScroll = false;
+      setFollowing('debug', false);
     } else if (atBottom && !autoScroll) {
       autoScroll = true;
+      setFollowing('debug', true);
     }
   });
+
+  registerResumeAction('debug', () => setAutoScroll(true));
+  setFollowing('debug', true);
 
   // 空白处右键（没落在任何行上）：行的 contextmenu 会冒泡到这里，跳过即可。
   receiveArea.addEventListener('contextmenu', (e) => {
