@@ -1,6 +1,7 @@
 import { getSettings, patchSettings } from './utils.js';
 import { createElement, Square, CheckSquare } from './icons.js';
 import { t } from './i18n.js';
+import { Dropdown } from './dropdown.js';
 
 const VIEW_GROUPS = [
   { id: 'filter', key: 'view.filter' },
@@ -12,6 +13,9 @@ export async function initViewMenu() {
   const wrap = document.getElementById('view-menu-wrap');
   const btn = document.getElementById('btn-view');
   const dd = document.getElementById('view-dropdown');
+
+  // 视图项是可多选的开关，点选后保持菜单展开，便于连续切换多组。
+  new Dropdown({ root: wrap, trigger: btn, panel: dd, closeOnSelect: false });
 
   const saved = await getSettings();
   const hiddenGroups = saved.viewHiddenGroups || [];
@@ -51,17 +55,6 @@ export async function initViewMenu() {
   }
 
   render();
-
-  document.addEventListener('click', (e) => {
-    if (!wrap.contains(e.target)) {
-      wrap.classList.remove('open');
-    }
-  });
-
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    wrap.classList.toggle('open');
-  });
 
   hiddenGroups.forEach(id => {
     const el = document.querySelector(`[data-view-group="${id}"]`);

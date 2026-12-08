@@ -6,6 +6,7 @@ import { listen } from '@tauri-apps/api/event';
 import { t } from './i18n.js';
 import { PortState, PortEvent, portFSM } from './serial-state.js';
 import { getTermSize } from './terminal.js';
+import { Dropdown } from './dropdown.js';
 
 let currentPort = null;
 let baudRate = 115200;
@@ -58,6 +59,14 @@ export function initMenu() {
   const connTypeEl = document.getElementById('conn-type-select');
   const connTypeText = document.getElementById('conn-type-text');
   const connTypeDropdown = document.getElementById('conn-type-dropdown');
+  const baudText = document.getElementById('baud-select-text');
+  const baudDropdown = document.getElementById('baud-select-dropdown');
+
+  // 三个自定义下拉共用 Dropdown 基类，互斥与关闭能力由基类提供。
+  const comMenu = new Dropdown({ root: comEl, trigger: comEl, panel: comDropdown });
+  const connTypeMenu = new Dropdown({ root: connTypeEl, trigger: connTypeEl, panel: connTypeDropdown });
+  const baudMenu = new Dropdown({ root: baudSelect, trigger: baudSelect, panel: baudDropdown });
+
   const serialGroup = document.getElementById('serial-group');
   const netGroup = document.getElementById('net-group');
   const netIpEl = document.getElementById('net-remote-ip');
@@ -124,11 +133,11 @@ export function initMenu() {
   });
 
   function closeComDropdown() {
-    comEl.classList.remove('open');
+    comMenu.close();
   }
 
   function toggleComDropdown() {
-    comEl.classList.toggle('open');
+    comMenu.toggle();
   }
 
   async function selectComOption(el) {
@@ -279,11 +288,7 @@ export function initMenu() {
   }
 
   function closeConnTypeDropdown() {
-    connTypeEl.classList.remove('open');
-  }
-
-  function toggleConnTypeDropdown() {
-    connTypeEl.classList.toggle('open');
+    connTypeMenu.close();
   }
 
   async function selectConnType(el) {
@@ -326,17 +331,6 @@ export function initMenu() {
       opt.textContent = t(ct.key);
       if (connType === ct.v) connTypeText.textContent = t(ct.key);
     });
-  });
-
-  connTypeEl.addEventListener('click', (e) => {
-    if (e.target.closest('.cs-dropdown')) return;
-    toggleConnTypeDropdown();
-  });
-
-  document.addEventListener('click', (e) => {
-    if (!connTypeEl.contains(e.target)) {
-      closeConnTypeDropdown();
-    }
   });
 
   [netIpEl, netRemotePortEl, netLocalPortEl].forEach(el => {
@@ -443,11 +437,6 @@ export function initMenu() {
     }, 2500);
   }
 
-  comEl.addEventListener('click', (e) => {
-    if (e.target.closest('.cs-dropdown')) return;
-    toggleComDropdown();
-  });
-
   comEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
@@ -456,9 +445,7 @@ export function initMenu() {
       closeComDropdown();
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      if (!comEl.classList.contains('open')) {
-        comEl.classList.add('open');
-      }
+      comMenu.open();
       csMoveSelection(comDropdown, '.cs-option:not(.placeholder)', e.key === 'ArrowDown' ? 'down' : 'up', (opt) => {
         comText.textContent = opt.textContent;
         currentPort = opt.dataset.value || null;
@@ -467,26 +454,14 @@ export function initMenu() {
     }
   });
 
-  document.addEventListener('click', (e) => {
-    if (!comEl.contains(e.target)) {
-      closeComDropdown();
-    }
-    if (!baudSelect.contains(e.target)) {
-      closeBaudDropdown();
-    }
-  });
-
   const BAUD_RATES = [300, 1200, 2400, 4800, 9600, 14400, 19200, 28800, 38400, 56000, 57600, 115200, 230400, 460800, 921600];
 
-  const baudText = document.getElementById('baud-select-text');
-  const baudDropdown = document.getElementById('baud-select-dropdown');
-
   function closeBaudDropdown() {
-    baudSelect.classList.remove('open');
+    baudMenu.close();
   }
 
   function toggleBaudDropdown() {
-    baudSelect.classList.toggle('open');
+    baudMenu.toggle();
   }
 
   async function selectBaudOption(el) {
@@ -528,11 +503,6 @@ export function initMenu() {
     baudDropdown.appendChild(opt);
   });
 
-  baudSelect.addEventListener('click', (e) => {
-    if (e.target.closest('.cs-dropdown')) return;
-    toggleBaudDropdown();
-  });
-
   baudSelect.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
@@ -541,9 +511,7 @@ export function initMenu() {
       closeBaudDropdown();
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      if (!baudSelect.classList.contains('open')) {
-        baudSelect.classList.add('open');
-      }
+      baudMenu.open();
       csMoveSelection(baudDropdown, '.cs-option', e.key === 'ArrowDown' ? 'down' : 'up', (opt) => {
         baudText.textContent = opt.textContent;
         baudRate = parseInt(opt.dataset.value);
@@ -743,16 +711,7 @@ export function initHelpMenu() {
   const btn = document.getElementById('btn-help');
   const dd = document.getElementById('help-dropdown');
 
-  document.addEventListener('click', (e) => {
-    if (!wrap.contains(e.target)) {
-      wrap.classList.remove('open');
-    }
-  });
-
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    wrap.classList.toggle('open');
-  });
+  new Dropdown({ root: wrap, trigger: btn, panel: dd });
 
   function buildMcpPrompt(port) {
     return `# ZCOM MCP 服务 — AI Agent 使用指南
@@ -802,7 +761,6 @@ AI agent 可通过 MCP 协议实时读取串口数据、查询状态、发送指
   dd.addEventListener('click', async (e) => {
     const item = e.target.closest('.view-item');
     if (!item) return;
-    wrap.classList.remove('open');
     const action = item.dataset.helpAction;
     if (action === 'devtools') {
       try {
