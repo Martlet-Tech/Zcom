@@ -6132,7 +6132,7 @@ dependencies = [
 
 [[package]]
 name = "zcom"
-version = "0.16.2"
+version = "0.16.4"
 dependencies = [
  "axum",
  "crc",
