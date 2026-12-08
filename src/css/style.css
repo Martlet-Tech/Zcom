@@ -198,6 +198,7 @@ select:focus, input:focus, textarea:focus {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
 }
 .menu-btn {
   background: transparent;
@@ -205,6 +206,8 @@ select:focus, input:focus, textarea:focus {
   padding: 4px 10px;
   border-radius: 3px;
   font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .menu-btn:hover { background: var(--bg2); }
 .mode-switch {
@@ -213,6 +216,7 @@ select:focus, input:focus, textarea:focus {
   border: 1px solid var(--border);
   border-radius: 3px;
   overflow: hidden;
+  flex-shrink: 0;
 }
 .mode-btn {
   padding: 3px 10px;
@@ -221,6 +225,8 @@ select:focus, input:focus, textarea:focus {
   border: none;
   color: var(--fg-dim);
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.1s;
 }
 .mode-btn:hover {
@@ -1346,4 +1352,63 @@ select:focus, input:focus, textarea:focus {
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+/* ===== Compact mode: progressively hide controls as the window shrinks =====
+   断点按 CSS 视口宽度（用户 DPI 125%，物理宽 ÷ 1.25 = CSS 宽）。
+   控件重要度：接收区 > 连接状态 > 打开串口 > COM > 波特率/连接类型 > 模式/设置
+               > 刷新/串口设置 > 视图/帮助 > 过滤/文件/校验 > 发送区
+   极窄时只保留：标题栏拖动区 + 窗口按钮 / 接收区 / 状态栏连接状态。 */
+
+/* 内容区左右留窄边，露出窗口底色，避免深紫内容贴边突兀 */
+#content { padding: 0 6px; }
+
+@media (max-width: 820px) {
+  #checksum-area,
+  #help-menu-wrap { display: none !important; }
+}
+@media (max-width: 760px) {
+  #file-ops,
+  #view-menu-wrap { display: none !important; }
+}
+@media (max-width: 700px) {
+  #btn-serial-settings,
+  #filter-bar { display: none !important; }
+}
+@media (max-width: 640px) {
+  #status-debug { display: none !important; }
+}
+@media (max-width: 560px) {
+  #btn-refresh-ports { display: none !important; }
+}
+@media (max-width: 520px) {
+  #baud-select { display: none !important; }
+}
+@media (max-width: 480px) {
+  #conn-type-select { display: none !important; }
+}
+@media (max-width: 470px) {
+  /* 菜单栏已放不下有意义的一组控件：整条收起，空间还给内容区 */
+  #menu-bar,
+  #send-drag-handle,
+  #send-area,
+  #btn-mcp,
+  #btn-multi { display: none !important; }
+}
+@media (max-width: 440px) {
+  /* 标题栏保留标题文字与最小化/关闭，不再空荡 */
+  #btn-pin,
+  #btn-maximize { display: none !important; }
+}
+@media (max-width: 380px) {
+  /* 状态栏只留连接状态 */
+  #encoding-select,
+  #stat-tx,
+  #stat-rx,
+  #stat-sel { display: none !important; }
+  #port-info { margin-left: 0; }
+  #content { padding: 0 2px; }
+}
+@media (max-width: 300px) {
+  .titlebar-icon { display: none !important; }
 }
